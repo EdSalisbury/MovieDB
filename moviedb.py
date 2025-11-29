@@ -60,6 +60,10 @@ def parse_nfo(nfo_path):
         codec = root.findtext(".//streamdetails/video/codec", default="Unknown")
         bitrate = int(root.findtext(".//streamdetails/video/bitrate", default="0"))
         fps = float(root.findtext(".//streamdetails/video/framerate", default="0") or 0)
+        aspect_ratio = (
+            root.findtext(".//streamdetails/video/aspect", default="")
+            or root.findtext("aspectratio", default="")
+        )
 
         return {
             "title": title.strip(),
@@ -69,6 +73,7 @@ def parse_nfo(nfo_path):
             "codec": codec,
             "bitrate": bitrate,
             "fps": fps,
+            "aspect_ratio": aspect_ratio.strip(),
         }
     except Exception as e:
         print(f"⚠️ Failed to parse {nfo_path}: {e}")
@@ -93,7 +98,7 @@ def list_movies_from_nfo(directory):
         display = f"{raw_title} ({info['year']})" if info["year"] else raw_title
         res = classify_resolution_string(info["height"])
         rating = f"{res}{QUALITY_EMOJIS.get(qual_str, '')}"
-        aspect = classify_aspect_ratio(info["width"], info["height"])
+        aspect = classify_aspect_ratio(info["width"], info["height"], info.get("aspect_ratio"))
 
         movies[display] = {
             "path": str(nfo_path),
@@ -140,18 +145,37 @@ def classify_resolution_string(height):
         return "SD"
 
 
-def classify_aspect_ratio(width, height):
-    """Classify frame aspect as Full Frame vs Widescreen using container dimensions."""
+def _parse_aspect_value(value):
+    """Parse strings like '1.85:1' or '2.39' into a float ratio."""
+    if not value:
+        return None
     try:
-        w = int(width or 0)
-        h = int(height or 0)
+        text = str(value).strip().lower().replace(" ", "")
+        if ":" in text:
+            num, den = text.split(":", 1)
+            num_f = float(num)
+            den_f = float(den) if den else 1.0
+            return num_f / den_f if den_f else None
+        return float(text)
     except Exception:
+        return None
+
+
+def classify_aspect_ratio(width, height, aspect_hint=None):
+    """Classify frame aspect as Full Frame vs Widescreen using metadata or NFO aspect hints."""
+    ratio = _parse_aspect_value(aspect_hint)
+
+    if ratio is None:
+        try:
+            w = int(width or 0)
+            h = int(height or 0)
+            ratio = (w / h) if (w > 0 and h > 0) else None
+        except Exception:
+            ratio = None
+
+    if ratio is None:
         return "Unknown"
 
-    if w <= 0 or h <= 0:
-        return "Unknown"
-
-    ratio = w / h
     # Treat anything narrower than ~16:10 as Full Frame (covers letterboxed-in-frame cases).
     return "Widescreen" if ratio >= 1.6 else "Full Frame"
 
@@ -316,7 +340,11 @@ def list_movies(directory):
 
         display, sort_key = normalize_title(file)
         rating, metadata = analyze_with_cache(str(file_path), cache)
-        aspect = classify_aspect_ratio(metadata.get("width"), metadata.get("height"))
+        aspect = classify_aspect_ratio(
+            metadata.get("width"),
+            metadata.get("height"),
+            metadata.get("display_aspect_ratio") or metadata.get("aspect_ratio"),
+        )
         movies[display] = {
             "path": str(file_path),
             "rating": rating,
@@ -337,7 +365,7 @@ def write_markdown_report(movies, output_path=MD_REPORT_FILE):
             f"📊 **Totals** — SD: {counts['SD']} | 720p: {counts['720p']} | "
             f"1080p: {counts['1080p']} | 4K: {counts['4K']} | **Total: {total}**\n\n"
         )
-        f.write("| Title | Rating | Format |\n|-------|---------|---------|\n")
+        f.write("| Title | Quality | Format |\n|-------|---------|---------|\n")
         for title, info in movies.items():
             aspect = info.get("aspect", "Unknown")
             f.write(f"| {title} | `{info['rating']}` | {aspect} |\n")
@@ -373,7 +401,7 @@ def write_html_report(output_path, template_path, movies, totals):
 
     table_html = (
         "<table>"
-        "<thead><tr><th>Title</th><th>Rating</th><th>Format</th></tr></thead>"
+        "<thead><tr><th>Title</th><th>Quality</th><th>Format</th></tr></thead>"
         f"<tbody>{table_rows}</tbody></table>"
     )
 
