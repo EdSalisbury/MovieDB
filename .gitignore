@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
+Thumbs.db
+
+# Local outputs/cache
+video_cache.json
+Movie Database.md
+movie_database.json
+Movie Database.html
